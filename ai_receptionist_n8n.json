@@ -1,0 +1,792 @@
+{
+  "name": "AI Receptionist - Retell AI Integration",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retell-book-appointment",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-book",
+      "name": "Webhook: Book Appointment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 0],
+      "webhookId": "retell-book-appointment"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retell-cancel-appointment",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-cancel",
+      "name": "Webhook: Cancel Appointment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 300],
+      "webhookId": "retell-cancel-appointment"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retell-reschedule-appointment",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reschedule",
+      "name": "Webhook: Reschedule Appointment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 600],
+      "webhookId": "retell-reschedule-appointment"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retell-qualify-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-qualify",
+      "name": "Webhook: Qualify Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 900],
+      "webhookId": "retell-qualify-lead"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst raw = body.phone || body.phone_number || '';\nconst normalized = raw.toString().replace(/[^\\d+]/g, '');\nconst final = normalized.startsWith('+') ? normalized : '+' + normalized;\nreturn [{\n  json: {\n    name: body.name || '',\n    email: body.email || '',\n    phone: final,\n    start_time: body.start_time || '',\n    end_time: body.end_time || '',\n    service: body.service || '',\n    is_urgent: body.is_urgent || false,\n    is_returning: body.is_returning || false,\n    book_soon: body.book_soon || false,\n    notes: body.notes || ''\n  }\n}];"
+      },
+      "id": "code-normalize-book",
+      "name": "Code: Normalize Booking Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [80, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/availability",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "dateFrom", "value": "={{$now.toISO()}}" },
+            { "name": "dateTo", "value": "={{$now.plus({days: 14}).toISO()}}" },
+            { "name": "eventTypeId", "value": "={{$vars.CAL_EVENT_TYPE_ID}}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-get-availability",
+      "name": "HTTP: Get Cal.com Availability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [360, 0],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const availability = $input.first().json;\nconst slots = availability.slots || {};\nconst filtered = [];\nfor (const date in slots) {\n  const daySlots = slots[date];\n  for (const slot of daySlots) {\n    const start = new Date(slot.time);\n    const end = new Date(start.getTime() + 3 * 60 * 60 * 1000);\n    filtered.push({\n      start: start.toISOString(),\n      end: end.toISOString(),\n      label: start.toLocaleString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })\n    });\n  }\n}\nreturn [{ json: { available_slots: filtered.slice(0, 20) } }];"
+      },
+      "id": "code-filter-slots",
+      "name": "Code: Filter 3-Hour Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/bookings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "eventTypeId", "value": "={{$vars.CAL_EVENT_TYPE_ID}}" },
+            { "name": "start", "value": "={{$('Code: Normalize Booking Input').first().json.start_time}}" },
+            { "name": "end", "value": "={{$('Code: Normalize Booking Input').first().json.end_time}}" },
+            { "name": "name", "value": "={{$('Code: Normalize Booking Input').first().json.name}}" },
+            { "name": "email", "value": "={{$('Code: Normalize Booking Input').first().json.email}}" },
+            { "name": "phone", "value": "={{$('Code: Normalize Booking Input').first().json.phone}}" },
+            { "name": "notes", "value": "={{$('Code: Normalize Booking Input').first().json.notes}}" },
+            { "name": "timeZone", "value": "UTC" },
+            { "name": "language", "value": "en" },
+            { "name": "metadata", "value": "={}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-create-booking",
+      "name": "HTTP: Create Cal.com Booking",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 0],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const bookingData = $('HTTP: Create Cal.com Booking').first().json;\nconst input = $('Code: Normalize Booking Input').first().json;\nconst isUrgent = input.is_urgent === true || input.is_urgent === 'true' || input.is_urgent === 1;\nconst isReturning = input.is_returning === true || input.is_returning === 'true' || input.is_returning === 1;\nconst bookSoon = input.book_soon === true || input.book_soon === 'true' || input.book_soon === 1;\nlet priority = 'Medium';\nif (isUrgent || bookSoon) {\n  priority = 'High';\n} else if (isReturning) {\n  priority = 'High';\n} else if (!isUrgent && !bookSoon && !isReturning && !input.service) {\n  priority = 'Low';\n} else {\n  priority = 'Medium';\n}\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    appointment_start: input.start_time,\n    appointment_end: input.end_time,\n    name: input.name,\n    phone: input.phone,\n    email: input.email,\n    booking_status: 'booked',\n    booking_id: bookingData.uid || bookingData.id || '',\n    priority: priority,\n    booking_response: bookingData\n  }\n}];"
+      },
+      "id": "code-assign-priority-book",
+      "name": "Code: Assign Priority (Book)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 0]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "mode": "id", "value": "={{$vars.GOOGLE_SHEET_ID}}" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Appointments" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{$json.timestamp}}",
+            "Appointment Start Time": "={{$json.appointment_start}}",
+            "Appointment End Time": "={{$json.appointment_end}}",
+            "Name": "={{$json.name}}",
+            "Phone Number": "={{$json.phone}}",
+            "Email": "={{$json.email}}",
+            "Booking Status": "={{$json.booking_status}}",
+            "Booking ID": "={{$json.booking_id}}",
+            "Priority": "={{$json.priority}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-append-booking",
+      "name": "Sheets: Append Booking",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1480, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": true, \"message\": \"Appointment booked successfully\", \"booking_id\": \"{{$('Code: Assign Priority (Book)').first().json.booking_id}}\", \"start\": \"{{$('Code: Assign Priority (Book)').first().json.appointment_start}}\", \"end\": \"{{$('Code: Assign Priority (Book)').first().json.appointment_end}}\", \"priority\": \"{{$('Code: Assign Priority (Book)').first().json.priority}}\"}",
+        "options": {}
+      },
+      "id": "respond-book",
+      "name": "Respond: Booking Confirmed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1760, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst rawPhone = (body.phone || body.phone_number || '').toString().replace(/[^\\d+]/g, '');\nconst phone = rawPhone.startsWith('+') ? rawPhone : '+' + rawPhone;\nreturn [{\n  json: {\n    phone: phone,\n    email: body.email || '',\n    selected_start_time: body.start_time || body.selected_start_time || ''\n  }\n}];"
+      },
+      "id": "code-normalize-cancel",
+      "name": "Code: Normalize Cancel Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [80, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/bookings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "attendeeEmail", "value": "={{$json.email}}" },
+            { "name": "status", "value": "upcoming" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-search-bookings-cancel",
+      "name": "HTTP: Search Bookings (Cancel)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [360, 300],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst normalizedInput = $('Code: Normalize Cancel Input').first().json;\nconst allBookings = response.bookings || [];\nconst phone = normalizedInput.phone;\nconst email = normalizedInput.email.toLowerCase();\nconst selectedStart = normalizedInput.selected_start_time;\n\nconst matched = allBookings.filter(b => {\n  const attendees = b.attendees || [];\n  return attendees.some(a => {\n    const emailMatch = a.email && a.email.toLowerCase() === email;\n    const phoneMatch = a.phone && a.phone.replace(/[^\\d+]/g, '') === phone;\n    return emailMatch || phoneMatch;\n  });\n});\n\nif (!selectedStart) {\n  return [{ json: { action: 'list', appointments: matched.map(b => ({ id: b.uid || b.id, start: b.startTime, end: b.endTime, title: b.title })) } }];\n}\n\nconst target = matched.find(b => b.startTime === selectedStart);\nif (!target) {\n  return [{ json: { action: 'not_found', appointments: [] } }];\n}\n\nreturn [{ json: { action: 'cancel', booking_id: target.uid || target.id, booking: target } }];"
+      },
+      "id": "code-match-cancel",
+      "name": "Code: Match Appointment (Cancel)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cancel-action-check",
+              "leftValue": "={{$json.action}}",
+              "rightValue": "cancel",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-cancel-action",
+      "name": "IF: Cancel Action",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.cal.com/v1/bookings/{{$('Code: Match Appointment (Cancel)').first().json.booking_id}}/cancel",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "method": "DELETE",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "reason", "value": "Cancelled via AI receptionist" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-cancel-booking",
+      "name": "HTTP: Cancel Cal.com Booking",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 200],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "mode": "id", "value": "={{$vars.GOOGLE_SHEET_ID}}" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Appointments" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Booking Status": "cancelled"
+          }
+        },
+        "where": {
+          "values": [
+            {
+              "column": "Booking ID",
+              "value": "={{$('Code: Match Appointment (Cancel)').first().json.booking_id}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "sheets-update-cancel",
+      "name": "Sheets: Update Cancel Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1480, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": true, \"message\": \"Appointment cancelled successfully\", \"booking_id\": \"{{$('Code: Match Appointment (Cancel)').first().json.booking_id}}\"}",
+        "options": {}
+      },
+      "id": "respond-cancel",
+      "name": "Respond: Cancel Confirmed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1760, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": false, \"action\": \"{{$('Code: Match Appointment (Cancel)').first().json.action}}\", \"message\": \"No matching appointment found or returning list\", \"appointments\": {{JSON.stringify($('Code: Match Appointment (Cancel)').first().json.appointments || [])}}}",
+        "options": {}
+      },
+      "id": "respond-cancel-list",
+      "name": "Respond: Cancel List/Not Found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst rawPhone = (body.phone || body.phone_number || '').toString().replace(/[^\\d+]/g, '');\nconst phone = rawPhone.startsWith('+') ? rawPhone : '+' + rawPhone;\nreturn [{\n  json: {\n    phone: phone,\n    email: body.email || '',\n    selected_start_time: body.start_time || body.selected_start_time || '',\n    new_start_time: body.new_start_time || '',\n    new_end_time: body.new_end_time || '',\n    name: body.name || '',\n    notes: body.notes || ''\n  }\n}];"
+      },
+      "id": "code-normalize-reschedule",
+      "name": "Code: Normalize Reschedule Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [80, 600]
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/bookings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "attendeeEmail", "value": "={{$json.email}}" },
+            { "name": "status", "value": "upcoming" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-search-bookings-reschedule",
+      "name": "HTTP: Search Bookings (Reschedule)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [360, 600],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst normalizedInput = $('Code: Normalize Reschedule Input').first().json;\nconst allBookings = response.bookings || [];\nconst phone = normalizedInput.phone;\nconst email = normalizedInput.email.toLowerCase();\nconst selectedStart = normalizedInput.selected_start_time;\n\nconst matched = allBookings.filter(b => {\n  const attendees = b.attendees || [];\n  return attendees.some(a => {\n    const emailMatch = a.email && a.email.toLowerCase() === email;\n    const phoneMatch = a.phone && a.phone.replace(/[^\\d+]/g, '') === phone;\n    return emailMatch || phoneMatch;\n  });\n});\n\nif (!selectedStart) {\n  return [{ json: { action: 'list', appointments: matched.map(b => ({ id: b.uid || b.id, start: b.startTime, end: b.endTime, title: b.title })) } }];\n}\n\nconst target = matched.find(b => b.startTime === selectedStart);\nif (!target) {\n  return [{ json: { action: 'not_found', appointments: [] } }];\n}\n\nreturn [{ json: { action: 'reschedule', booking_id: target.uid || target.id, booking: target, attendees: target.attendees || [] } }];"
+      },
+      "id": "code-match-reschedule",
+      "name": "Code: Match Appointment (Reschedule)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "reschedule-action-check",
+              "leftValue": "={{$json.action}}",
+              "rightValue": "reschedule",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-reschedule-action",
+      "name": "IF: Reschedule Action",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [920, 600]
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/availability",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "dateFrom", "value": "={{$now.toISO()}}" },
+            { "name": "dateTo", "value": "={{$now.plus({days: 14}).toISO()}}" },
+            { "name": "eventTypeId", "value": "={{$vars.CAL_EVENT_TYPE_ID}}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-get-availability-reschedule",
+      "name": "HTTP: Get Availability (Reschedule)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 500],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v1/bookings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" },
+            { "name": "eventTypeId", "value": "={{$vars.CAL_EVENT_TYPE_ID}}" },
+            { "name": "start", "value": "={{$('Code: Normalize Reschedule Input').first().json.new_start_time}}" },
+            { "name": "end", "value": "={{$('Code: Normalize Reschedule Input').first().json.new_end_time}}" },
+            { "name": "name", "value": "={{$('Code: Normalize Reschedule Input').first().json.name}}" },
+            { "name": "email", "value": "={{$('Code: Normalize Reschedule Input').first().json.email}}" },
+            { "name": "phone", "value": "={{$('Code: Normalize Reschedule Input').first().json.phone}}" },
+            { "name": "notes", "value": "=Rescheduled. {{$('Code: Normalize Reschedule Input').first().json.notes}}" },
+            { "name": "timeZone", "value": "UTC" },
+            { "name": "language", "value": "en" },
+            { "name": "metadata", "value": "={}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-create-reschedule-booking",
+      "name": "HTTP: Create New Booking (Reschedule)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 500],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.cal.com/v1/bookings/{{$('Code: Match Appointment (Reschedule)').first().json.booking_id}}/cancel",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "method": "DELETE",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey", "value": "={{$credentials.calComApiKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "reason", "value": "Rescheduled via AI receptionist" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-delete-old-booking",
+      "name": "HTTP: Delete Old Booking (Reschedule)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 500],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "cal-com-api-key",
+          "name": "Cal.com API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "mode": "id", "value": "={{$vars.GOOGLE_SHEET_ID}}" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Appointments" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Booking Status": "rescheduled",
+            "Appointment Start Time": "={{$('Code: Normalize Reschedule Input').first().json.new_start_time}}",
+            "Appointment End Time": "={{$('Code: Normalize Reschedule Input').first().json.new_end_time}}",
+            "Booking ID": "={{$('HTTP: Create New Booking (Reschedule)').first().json.uid || $('HTTP: Create New Booking (Reschedule)').first().json.id}}"
+          }
+        },
+        "where": {
+          "values": [
+            {
+              "column": "Booking ID",
+              "value": "={{$('Code: Match Appointment (Reschedule)').first().json.booking_id}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "sheets-update-reschedule",
+      "name": "Sheets: Update Reschedule Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2040, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": true, \"message\": \"Appointment rescheduled successfully\", \"new_booking_id\": \"{{$('HTTP: Create New Booking (Reschedule)').first().json.uid || $('HTTP: Create New Booking (Reschedule)').first().json.id}}\", \"new_start\": \"{{$('Code: Normalize Reschedule Input').first().json.new_start_time}}\", \"new_end\": \"{{$('Code: Normalize Reschedule Input').first().json.new_end_time}}\"}",
+        "options": {}
+      },
+      "id": "respond-reschedule",
+      "name": "Respond: Reschedule Confirmed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2320, 500]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": false, \"action\": \"{{$('Code: Match Appointment (Reschedule)').first().json.action}}\", \"message\": \"No matching appointment found or returning list\", \"appointments\": {{JSON.stringify($('Code: Match Appointment (Reschedule)').first().json.appointments || [])}}}",
+        "options": {}
+      },
+      "id": "respond-reschedule-list",
+      "name": "Respond: Reschedule List/Not Found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 750]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst rawPhone = (body.phone || body.phone_number || '').toString().replace(/[^\\d+]/g, '');\nconst phone = rawPhone.startsWith('+') ? rawPhone : '+' + rawPhone;\nconst isUrgent = body.is_urgent === true || body.is_urgent === 'true' || body.is_urgent === 1 || (typeof body.is_urgent === 'string' && body.is_urgent.toLowerCase() === 'yes');\nconst bookSoon = body.book_soon === true || body.book_soon === 'true' || body.book_soon === 1 || (typeof body.book_soon === 'string' && body.book_soon.toLowerCase() === 'yes');\nconst isReturning = body.is_returning === true || body.is_returning === 'true' || body.is_returning === 1 || (typeof body.is_returning === 'string' && body.is_returning.toLowerCase() === 'yes');\nconst service = (body.service || '').toLowerCase();\nlet priority = 'Medium';\nif (isUrgent || bookSoon) {\n  priority = 'High';\n} else if (isReturning) {\n  priority = 'High';\n} else if (!service || service === 'browsing' || service === 'exploring' || service === 'just looking') {\n  priority = 'Low';\n} else {\n  priority = 'Medium';\n}\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    name: body.name || '',\n    phone: phone,\n    email: body.email || '',\n    service: body.service || '',\n    is_urgent: isUrgent,\n    book_soon: bookSoon,\n    is_returning: isReturning,\n    priority: priority,\n    notes: body.notes || ''\n  }\n}];"
+      },
+      "id": "code-qualify-priority",
+      "name": "Code: Qualify & Assign Priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [360, 900]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "mode": "id", "value": "={{$vars.GOOGLE_SHEET_ID}}" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Leads" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{$json.timestamp}}",
+            "Name": "={{$json.name}}",
+            "Phone Number": "={{$json.phone}}",
+            "Email": "={{$json.email}}",
+            "Service Interested In": "={{$json.service}}",
+            "Is Urgent": "={{$json.is_urgent}}",
+            "Book Soon": "={{$json.book_soon}}",
+            "Is Returning Customer": "={{$json.is_returning}}",
+            "Priority": "={{$json.priority}}",
+            "Notes": "={{$json.notes}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-append-lead",
+      "name": "Sheets: Append Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [640, 900],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": true, \"message\": \"Lead qualified and logged\", \"priority\": \"{{$('Code: Qualify & Assign Priority').first().json.priority}}\", \"name\": \"{{$('Code: Qualify & Assign Priority').first().json.name}}\", \"service\": \"{{$('Code: Qualify & Assign Priority').first().json.service}}\"}",
+        "options": {}
+      },
+      "id": "respond-qualify",
+      "name": "Respond: Lead Qualified",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 900]
+    }
+  ],
+  "connections": {
+    "Webhook: Book Appointment": {
+      "main": [
+        [{ "node": "Code: Normalize Booking Input", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Normalize Booking Input": {
+      "main": [
+        [{ "node": "HTTP: Get Cal.com Availability", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Get Cal.com Availability": {
+      "main": [
+        [{ "node": "Code: Filter 3-Hour Slots", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Filter 3-Hour Slots": {
+      "main": [
+        [{ "node": "HTTP: Create Cal.com Booking", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Create Cal.com Booking": {
+      "main": [
+        [{ "node": "Code: Assign Priority (Book)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Assign Priority (Book)": {
+      "main": [
+        [{ "node": "Sheets: Append Booking", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sheets: Append Booking": {
+      "main": [
+        [{ "node": "Respond: Booking Confirmed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Webhook: Cancel Appointment": {
+      "main": [
+        [{ "node": "Code: Normalize Cancel Input", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Normalize Cancel Input": {
+      "main": [
+        [{ "node": "HTTP: Search Bookings (Cancel)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Search Bookings (Cancel)": {
+      "main": [
+        [{ "node": "Code: Match Appointment (Cancel)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Match Appointment (Cancel)": {
+      "main": [
+        [{ "node": "IF: Cancel Action", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF: Cancel Action": {
+      "main": [
+        [{ "node": "HTTP: Cancel Cal.com Booking", "type": "main", "index": 0 }],
+        [{ "node": "Respond: Cancel List/Not Found", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Cancel Cal.com Booking": {
+      "main": [
+        [{ "node": "Sheets: Update Cancel Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sheets: Update Cancel Status": {
+      "main": [
+        [{ "node": "Respond: Cancel Confirmed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Webhook: Reschedule Appointment": {
+      "main": [
+        [{ "node": "Code: Normalize Reschedule Input", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Normalize Reschedule Input": {
+      "main": [
+        [{ "node": "HTTP: Search Bookings (Reschedule)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Search Bookings (Reschedule)": {
+      "main": [
+        [{ "node": "Code: Match Appointment (Reschedule)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Match Appointment (Reschedule)": {
+      "main": [
+        [{ "node": "IF: Reschedule Action", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF: Reschedule Action": {
+      "main": [
+        [{ "node": "HTTP: Get Availability (Reschedule)", "type": "main", "index": 0 }],
+        [{ "node": "Respond: Reschedule List/Not Found", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Get Availability (Reschedule)": {
+      "main": [
+        [{ "node": "HTTP: Create New Booking (Reschedule)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Create New Booking (Reschedule)": {
+      "main": [
+        [{ "node": "HTTP: Delete Old Booking (Reschedule)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP: Delete Old Booking (Reschedule)": {
+      "main": [
+        [{ "node": "Sheets: Update Reschedule Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sheets: Update Reschedule Status": {
+      "main": [
+        [{ "node": "Respond: Reschedule Confirmed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Webhook: Qualify Lead": {
+      "main": [
+        [{ "node": "Code: Qualify & Assign Priority", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Qualify & Assign Priority": {
+      "main": [
+        [{ "node": "Sheets: Append Lead", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sheets: Append Lead": {
+      "main": [
+        [{ "node": "Respond: Lead Qualified", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z",
+      "id": "retell-ai-receptionist",
+      "name": "AI Receptionist"
+    }
+  ],
+  "triggerCount": 4,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
